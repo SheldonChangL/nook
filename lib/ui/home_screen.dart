@@ -66,6 +66,8 @@ class _Category {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
+  static const _sidebarWidth = 232.0;
+
   final _stackKey = GlobalKey();
   final _rowKeys = <String, GlobalKey>{};
   final _search = TextEditingController();
@@ -226,12 +228,16 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                   if (_detailItem != null) _detailLayer(),
                   Positioned(
-                    left: 16,
+                    left: _sidebarWidth + 16,
+                    right: 16,
                     bottom: 16,
-                    child: ListenableBuilder(
-                      listenable: state.clipboard,
-                      builder: (context, _) =>
-                          ClipboardToast(guard: state.clipboard),
+                    child: Align(
+                      alignment: Alignment.bottomLeft,
+                      child: ListenableBuilder(
+                        listenable: state.clipboard,
+                        builder: (context, _) =>
+                            ClipboardToast(guard: state.clipboard),
+                      ),
                     ),
                   ),
                 ],
@@ -255,7 +261,7 @@ class _HomeScreenState extends State<HomeScreen> {
     };
 
     return SizedBox(
-      width: 232,
+      width: _sidebarWidth,
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -300,41 +306,48 @@ class _HomeScreenState extends State<HomeScreen> {
                   ],
                 ),
               ),
-              for (final category in _Category.values)
-                _navTile(
-                  icon: category.icon,
-                  label: category.label,
-                  count: category.kind == null
-                      ? state.items.length
-                      : counts[category.kind] ?? 0,
-                  selected: _category == category && _tagFilter == null,
-                  onTap: () => setState(() {
-                    _category = category;
-                    _tagFilter = null;
-                    _keyKind = null;
-                  }),
+              Expanded(
+                child: ListView(
+                  primary: false,
+                  padding: EdgeInsets.zero,
+                  children: [
+                    for (final category in _Category.values)
+                      _navTile(
+                        icon: category.icon,
+                        label: category.label,
+                        count: category.kind == null
+                            ? state.items.length
+                            : counts[category.kind] ?? 0,
+                        selected: _category == category && _tagFilter == null,
+                        onTap: () => setState(() {
+                          _category = category;
+                          _tagFilter = null;
+                          _keyKind = null;
+                        }),
+                      ),
+                    if (_allTags.isNotEmpty) ...[
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 12, 20, 10),
+                        child: Divider(height: 1, color: palette.border),
+                      ),
+                      for (final tag in _allTags)
+                        _navTile(
+                          icon: Icons.label_outline,
+                          label: tag,
+                          count: state.items
+                              .where((i) => i.tags.contains(tag))
+                              .length,
+                          selected: _tagFilter == tag,
+                          onTap: () => setState(() {
+                            _tagFilter = tag;
+                            _category = _Category.all;
+                            _keyKind = null;
+                          }),
+                        ),
+                    ],
+                  ],
                 ),
-              if (_allTags.isNotEmpty) ...[
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 10),
-                  child: Divider(height: 1, color: palette.border),
-                ),
-                for (final tag in _allTags)
-                  _navTile(
-                    icon: Icons.label_outline,
-                    label: tag,
-                    count: state.items
-                        .where((i) => i.tags.contains(tag))
-                        .length,
-                    selected: _tagFilter == tag,
-                    onTap: () => setState(() {
-                      _tagFilter = tag;
-                      _category = _Category.all;
-                      _keyKind = null;
-                    }),
-                  ),
-              ],
-              const Spacer(),
+              ),
               _navTile(
                 icon: Icons.settings_outlined,
                 label: '設定',
@@ -611,6 +624,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 key: _rowKeys.putIfAbsent(item.id, () => GlobalKey()),
                 child: SweepRow(
                   selected: _detailItem?.id == item.id,
+                  keyboardFocusable: true,
                   onTap: () => _openDetail(item),
                   child: _row(item),
                 ),
@@ -834,7 +848,7 @@ String _ago(DateTime time) {
   return '${(diff.inDays / 30).floor()} 個月前';
 }
 
-class _AddButton extends StatelessWidget {
+class _AddButton extends StatefulWidget {
   const _AddButton({required this.onPick, this.fixedKind});
 
   final void Function(ItemKind) onPick;
@@ -844,32 +858,52 @@ class _AddButton extends StatelessWidget {
   final ItemKind? fixedKind;
 
   @override
+  State<_AddButton> createState() => _AddButtonState();
+}
+
+class _AddButtonState extends State<_AddButton> {
+  final _triggerFocus = FocusNode();
+
+  @override
+  void dispose() {
+    _triggerFocus.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final kind = fixedKind;
+    final kind = widget.fixedKind;
+    final style = FilledButton.styleFrom(
+      backgroundColor: Theme.of(context).brightness == Brightness.light
+          ? const Color(0xFF175C84)
+          : null,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+    );
+
     if (kind != null) {
       return FilledButton.icon(
-        onPressed: () => onPick(kind),
+        focusNode: _triggerFocus,
+        onPressed: () => widget.onPick(kind),
         icon: const Icon(Icons.add, size: 17),
         label: const Text('新增'),
-        style: FilledButton.styleFrom(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        ),
+        style: style,
       );
     }
     return MenuAnchor(
+      childFocusNode: _triggerFocus,
       builder: (context, controller, child) => FilledButton.icon(
+        focusNode: _triggerFocus,
         onPressed: () =>
             controller.isOpen ? controller.close() : controller.open(),
         icon: const Icon(Icons.add, size: 17),
         label: const Text('新增'),
-        style: FilledButton.styleFrom(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        ),
+        style: style,
       ),
       menuChildren: [
         for (final kind in ItemKind.values)
           MenuItemButton(
-            onPressed: () => onPick(kind),
+            autofocus: kind == ItemKind.values.first,
+            onPressed: () => widget.onPick(kind),
             leadingIcon: Icon(switch (kind) {
               ItemKind.host => Icons.dns_outlined,
               ItemKind.secureKey => Icons.key_outlined,

@@ -7,7 +7,7 @@ import '../theme.dart';
 
 /// 素材庫 #139「弧線繞圈累加百分比」+ #140「畫圈勾選成功提示」。
 ///
-/// 複製之後左下角的環形倒數，繞完就代表剪貼簿已經被清掉了。這個提示的重點
+/// 複製之後內容區下方的環形倒數，繞完就代表剪貼簿已經被清掉了。這個提示的重點
 /// 是讓你隨時看得到「機密還躺在剪貼簿裡多久」。
 class ClipboardToast extends StatelessWidget {
   const ClipboardToast({super.key, required this.guard});
@@ -25,7 +25,6 @@ class ClipboardToast extends StatelessWidget {
         duration: Motion.base,
         opacity: guard.isActive ? 1 : 0,
         child: IgnorePointer(
-          ignoring: !guard.isActive,
           child: Container(
             padding:
                 const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
@@ -44,20 +43,28 @@ class ClipboardToast extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 10),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text('已複製 ${guard.label ?? ''}',
-                      style: const TextStyle(fontSize: 13)),
-                  Text(
-                    guard.cleared
-                        ? '剪貼簿已清除'
-                        : '${guard.remaining} 秒後自動清除剪貼簿',
-                    style: TextStyle(
-                        fontSize: 11, color: scheme.onSurfaceVariant),
-                  ),
-                ],
+              Flexible(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      '已複製 ${guard.label ?? ''}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 13),
+                    ),
+                    Text(
+                      guard.cleared
+                          ? '剪貼簿已清除'
+                          : '${guard.remaining} 秒後自動清除剪貼簿',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ]),
           ),

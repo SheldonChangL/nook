@@ -1,6 +1,9 @@
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:ui' show ImageByteFormat, PictureRecorder, PointerDeviceKind;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:securemanage/app/app_state.dart';
 import 'package:securemanage/services/biometric_gate.dart';
@@ -14,6 +17,12 @@ import 'package:securemanage/vault/vault_store.dart';
 /// 驅動真實 UI 跑一輪：建立保險庫 → 新增項目 → 上鎖 → 用錯密碼 → 用對密碼 → 讀回。
 /// 全程用這裡捏造的假資料。
 const masterPassword = 'fake-master-pw-for-tests-2026!';
+
+double _contrastRatio(Color first, Color second) {
+  final a = first.computeLuminance();
+  final b = second.computeLuminance();
+  return (math.max(a, b) + 0.05) / (math.min(a, b) + 0.05);
+}
 
 /// 測試環境沒有 Touch ID 的 platform channel，呼叫下去不會回來。
 class _NoBiometrics extends BiometricGate {
@@ -139,6 +148,147 @@ void main() {
     expect(field.left, closeTo(48, 1));
     expect(field.width, closeTo(444, 1));
     expect(find.widgetWithText(FilledButton, '解除鎖定'), findsOneWidget);
+  });
+
+  testWidgets('淺色模式解鎖錯誤文字至少有 4.5:1 對比', (tester) async {
+    await seedVault(tester, (_) async {});
+    final state = await boot(tester, surfaceSize: const Size(540, 700));
+    await tester.runAsync(() async {
+      await state.toggleAppearance();
+      expect(await state.unlock('fake-incorrect-password'), isFalse);
+    });
+    await grind(tester);
+
+    final scene = find.byKey(const ValueKey('lock-door-scene'));
+    final error = find.byKey(const ValueKey('unlock-error'));
+    final foreground = tester.widget<Text>(error).style!.color!;
+    var lowest = double.infinity;
+    for (final size in const [Size(540, 700), Size(500, 640)]) {
+      tester.view.physicalSize = size;
+      await grind(tester);
+
+      // 只繪製門景，量到文字下方的背景，避免把字緣的抗鋸齒像素當成背景。
+      final recorder = PictureRecorder();
+      tester.widget<CustomPaint>(scene).painter!.paint(Canvas(recorder), size);
+      final picture = recorder.endRecording();
+      final width = size.width.toInt();
+      final image = picture.toImageSync(width, size.height.toInt());
+      final pixels = (await tester.runAsync(
+        () => image.toByteData(format: ImageByteFormat.rawRgba),
+      ))!;
+      image.dispose();
+      picture.dispose();
+
+      final bounds = tester.getRect(error).shift(-tester.getTopLeft(scene));
+      for (var y = bounds.top.floor(); y < bounds.bottom.ceil(); y++) {
+        for (var x = bounds.left.floor(); x < bounds.right.ceil(); x++) {
+          final offset = (y * width + x) * 4;
+          final background = Color.fromARGB(
+            pixels.getUint8(offset + 3),
+            pixels.getUint8(offset),
+            pixels.getUint8(offset + 1),
+            pixels.getUint8(offset + 2),
+          );
+          lowest = math.min(lowest, _contrastRatio(foreground, background));
+        }
+      }
+    }
+    debugPrint('淺色解鎖錯誤最低對比 ${lowest.toStringAsFixed(2)}:1');
+    expect(lowest, greaterThanOrEqualTo(4.5));
+  });
+
+  testWidgets('淺色模式主畫面新增按鈕的白字至少有 4.5:1 對比', (tester) async {
+    final state = await boot(tester, surfaceSize: const Size(1120, 740));
+    await state.toggleAppearance();
+    await tester.runAsync(() => state.createVault(masterPassword));
+    await grind(tester);
+
+    final add = find.widgetWithText(FilledButton, '新增');
+    double measure() {
+      final label = find.descendant(of: add, matching: find.text('新增'));
+      final foreground = tester.widget<Text>(label).style?.color ??
+          DefaultTextStyle.of(tester.element(label)).style.color!;
+      final material = find.descendant(of: add, matching: find.byType(Material));
+      final background = tester.widget<Material>(material).color!;
+      expect(foreground, Colors.white);
+      return _contrastRatio(foreground, background);
+    }
+
+    final all = measure();
+    await tester.tap(find.text('金鑰'));
+    await grind(tester);
+    final category = measure();
+    debugPrint(
+      '淺色新增按鈕對比：全部 ${all.toStringAsFixed(2)}:1，'
+      '分類 ${category.toStringAsFixed(2)}:1',
+    );
+    expect(all, greaterThanOrEqualTo(4.5));
+    expect(category, greaterThanOrEqualTo(4.5));
+  });
+
+  testWidgets('建立保險庫：主密碼太短時顯示欄位錯誤並將焦點移回主密碼', (tester) async {
+    final state = await boot(tester, surfaceSize: const Size(500, 640));
+    final password = find.byType(TextField).first;
+    final confirm = find.byType(TextField).last;
+    final error = find.descendant(
+      of: password,
+      matching: find.text('主密碼太短，請再加長。'),
+    );
+    final create = find.widgetWithText(FilledButton, '建立保險庫');
+
+    await tester.enterText(password, 'short');
+    await tester.enterText(confirm, 'short');
+    await tester.tap(create);
+    await grind(tester);
+
+    expect(error, findsOneWidget);
+    expect(tester.widget<TextField>(confirm).decoration?.errorText, isNull);
+    expect(
+      tester.widget<EditableText>(find.byType(EditableText).first)
+          .focusNode.hasPrimaryFocus,
+      isTrue,
+    );
+    expect(state.store.exists, isFalse);
+
+    await tester.enterText(password, masterPassword);
+    await grind(tester);
+    expect(error, findsNothing);
+  });
+
+  testWidgets('建立保險庫：兩次密碼不同時聚焦確認欄，修正後可建立', (tester) async {
+    final state = await boot(tester, surfaceSize: const Size(500, 640));
+    final password = find.byType(TextField).first;
+    final confirm = find.byType(TextField).last;
+    final error = find.descendant(
+      of: confirm,
+      matching: find.text('兩次輸入的主密碼不一致。'),
+    );
+
+    await tester.enterText(confirm, 'different-test-password');
+    await tester.enterText(password, masterPassword);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await grind(tester);
+
+    expect(error, findsOneWidget);
+    expect(tester.widget<TextField>(password).decoration?.errorText, isNull);
+    expect(
+      tester.widget<EditableText>(find.byType(EditableText).last)
+          .focusNode.hasPrimaryFocus,
+      isTrue,
+    );
+    expect(state.store.exists, isFalse);
+
+    await tester.enterText(confirm, masterPassword);
+    await grind(tester);
+    expect(error, findsNothing);
+    // 建立成功時原生視窗會展開，測試需自行切換到主畫面的尺寸。
+    tester.view.physicalSize = const Size(1120, 740);
+    await tapAndWait(
+      tester,
+      find.widgetWithText(FilledButton, '建立保險庫'),
+      () => state.phase == VaultPhase.unlocked,
+    );
+    expect(state.phase, VaultPhase.unlocked);
   });
 
   testWidgets('整輪流程：建立 → 新增 → 上鎖 → 用錯密碼 → 用對密碼 → 讀回', (tester) async {
@@ -269,9 +419,10 @@ void main() {
     await tester.enterText(find.byType(TextField).first, 'something');
     await grind(tester);
 
-    await tester.tap(find.byTooltip('顯示').first);
+    await tester.tap(find.byTooltip('顯示').first, kind: PointerDeviceKind.mouse);
     await grind(tester);
     expect(firstField().obscureText, isFalse);
+    expect(firstField().focusNode?.hasPrimaryFocus, isTrue);
 
     await tester.tap(find.byTooltip('隱藏').first);
     await grind(tester);
@@ -279,6 +430,23 @@ void main() {
 
     // 切換顯示不該把輸入的內容弄掉。
     expect(firstField().controller?.text, 'something');
+  });
+
+  testWidgets('密碼顯示按鈕可用 Tab 聚焦、以 Enter 或空白鍵切換', (tester) async {
+    await boot(tester);
+    final field = find.byType(TextField).first;
+    await tester.enterText(field, 'fake-password');
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await grind(tester);
+    expect(tester.widget<TextField>(field).obscureText, isFalse);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await grind(tester);
+    expect(tester.widget<TextField>(field).obscureText, isTrue);
+    expect(tester.widget<TextField>(field).controller?.text, 'fake-password');
   });
 
   testWidgets('深淺色可在鎖定畫面切換，進主畫面後維持', (tester) async {

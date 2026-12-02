@@ -68,7 +68,11 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                           fontSize: 16, fontWeight: FontWeight.w500)),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.close, size: 18),
+                  icon: const Icon(
+                    Icons.close,
+                    size: 18,
+                    semanticLabel: '關閉設定',
+                  ),
                   onPressed: () => Navigator.pop(context),
                 ),
               ]),

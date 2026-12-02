@@ -187,7 +187,11 @@ class _ItemEditorState extends State<_ItemEditor> {
                   ),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.close, size: 18),
+                  icon: const Icon(
+                    Icons.close,
+                    size: 18,
+                    semanticLabel: '關閉編輯器',
+                  ),
                   onPressed: () => Navigator.pop(context),
                 ),
               ]),

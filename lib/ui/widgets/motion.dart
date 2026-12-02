@@ -120,11 +120,13 @@ class SweepRow extends StatefulWidget {
     required this.child,
     required this.onTap,
     this.selected = false,
+    this.keyboardFocusable = false,
   });
 
   final Widget child;
   final VoidCallback onTap;
   final bool selected;
+  final bool keyboardFocusable;
 
   @override
   State<SweepRow> createState() => _SweepRowState();
@@ -132,11 +134,12 @@ class SweepRow extends StatefulWidget {
 
 class _SweepRowState extends State<SweepRow> {
   bool _hover = false;
+  bool _showFocus = false;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return MouseRegion(
+    final row = MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
@@ -177,6 +180,26 @@ class _SweepRowState extends State<SweepRow> {
               widget.child,
             ],
           ),
+        ),
+      ),
+    );
+    if (!widget.keyboardFocusable) return row;
+
+    return Semantics(
+      button: true,
+      child: FocusableActionDetector(
+        onShowFocusHighlight: (show) => setState(() => _showFocus = show),
+        actions: {
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) => widget.onTap(),
+          ),
+        },
+        child: DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(
+            border: _showFocus ? Border.all(color: scheme.primary, width: 2) : null,
+          ),
+          child: row,
         ),
       ),
     );

@@ -403,7 +403,7 @@ class _PoppingChipState extends State<_PoppingChip>
   }
 }
 
-/// 密碼欄位旁邊的眼睛。刻意不讓它搶走輸入焦點，按完還能接著打。
+/// 密碼欄位旁邊的顯示／隱藏按鈕。
 class RevealToggle extends StatelessWidget {
   const RevealToggle({
     super.key,
@@ -417,18 +417,17 @@ class RevealToggle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return ExcludeFocus(
-      child: IconButton(
-        icon: Icon(
-            revealed ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-            size: 17),
-        color: scheme.onSurfaceVariant,
-        tooltip: revealed ? '隱藏' : '顯示',
-        padding: EdgeInsets.zero,
-        constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
-        visualDensity: VisualDensity.compact,
-        onPressed: onToggle,
+    return IconButton(
+      icon: Icon(
+        revealed ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+        size: 17,
       ),
+      color: scheme.onSurfaceVariant,
+      tooltip: revealed ? '隱藏' : '顯示',
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+      visualDensity: VisualDensity.compact,
+      onPressed: onToggle,
     );
   }
 }

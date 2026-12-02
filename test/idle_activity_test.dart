@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -6,6 +7,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:securemanage/app/app_state.dart';
 import 'package:securemanage/main.dart';
 import 'package:securemanage/services/biometric_gate.dart';
+import 'package:securemanage/ui/detail_panel.dart';
+import 'package:securemanage/ui/widgets/clipboard_toast.dart';
+import 'package:securemanage/ui/widgets/motion.dart';
 import 'package:securemanage/vault/models.dart';
 import 'package:securemanage/vault/vault_crypto.dart';
 import 'package:securemanage/vault/vault_store.dart';
@@ -101,20 +105,161 @@ void main() {
     expect(find.text('新增主機 / VM'), findsOneWidget);
   }
 
-  testWidgets('在分類頁按新增，直接開該類型的表單，不再問要哪一種', (tester) async {
+  testWidgets('關閉設定是可由螢幕閱讀器啟用的按鈕', (tester) async {
     await bootUnlocked(tester);
+    await tester.tap(find.text('設定'));
+    await grind(tester);
+    expect(find.widgetWithText(Dialog, '設定'), findsOneWidget);
+
+    final close = find.semantics.byLabel('關閉設定');
+    expect(close, findsOne);
+    expect(
+      close.evaluate().single,
+      isSemantics(isButton: true, hasTapAction: true),
+    );
+    tester.semantics.tap(close);
+    await grind(tester);
+    expect(find.byType(Dialog), findsNothing);
+  });
+
+  testWidgets('關閉編輯器是可由螢幕閱讀器啟用的按鈕', (tester) async {
+    await bootUnlocked(tester);
+    await openEditor(tester);
+
+    final close = find.semantics.byLabel('關閉編輯器');
+    expect(close, findsOne);
+    expect(
+      close.evaluate().single,
+      isSemantics(isButton: true, hasTapAction: true),
+    );
+    tester.semantics.tap(close);
+    await grind(tester);
+    expect(find.byType(Dialog), findsNothing);
+  });
+
+  testWidgets('剪貼簿提示留在內容區，顯示時仍可立刻上鎖', (tester) async {
+    final state = await bootUnlocked(tester);
+    tester.view.physicalSize = const Size(880, 600);
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (_) async => null,
+    );
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    await state.copySecret('FAKE-KEY-BODY', label: '示範金鑰');
+    await grind(tester);
+
+    final hint = find.text('已複製 示範金鑰');
+    expect(hint, findsOneWidget);
+    expect(hint.hitTestable(), findsNothing);
+    expect(tester.getTopLeft(find.byType(ClipboardToast)).dx, greaterThan(232));
+
+    final lock = find.text('立刻上鎖');
+    expect(lock.hitTestable(), findsOneWidget);
+    await tester.tap(lock);
+    await grind(tester);
+    await tester.pump(const Duration(seconds: 4));
+    expect(state.phase, VaultPhase.locked);
+  });
+
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('880 × 600、文字 ${(scale * 100).round()}%：22 個標籤可捲動，底部操作固定', (
+      tester,
+    ) async {
+      final state = await bootUnlocked(tester);
+      tester.view.physicalSize = const Size(880, 600);
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final tags = List.generate(
+        22,
+        (i) => '標籤 ${(i + 1).toString().padLeft(2, '0')}',
+      );
+      await tester.runAsync(
+        () => state.save(AccountItem(name: '標籤測試帳號', tags: tags)),
+      );
+      await grind(tester);
+
+      final settings = find.text('設定');
+      final lock = find.text('立刻上鎖');
+      expect(settings.hitTestable(), findsOneWidget);
+      expect(lock.hitTestable(), findsOneWidget);
+      final settingsCenter = tester.getCenter(settings);
+      final lockCenter = tester.getCenter(lock);
+
+      final lastTag = find.text(tags.last);
+      expect(lastTag.hitTestable(), findsNothing);
+      final sidebarScroll = tester.widget<Scrollable>(
+        find.ancestor(
+          of: find.widgetWithText(InkWell, tags.first),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tester.scrollUntilVisible(
+        lastTag,
+        180,
+        scrollable: find.byWidget(sidebarScroll),
+      );
+      await grind(tester);
+      expect(lastTag.hitTestable(), findsOneWidget);
+      expect(tester.getCenter(settings), settingsCenter);
+      expect(tester.getCenter(lock), lockCenter);
+
+      await tester.tap(lastTag);
+      await grind(tester);
+      expect(find.widgetWithText(OutlinedButton, tags.last), findsOneWidget);
+      await tester.tap(settings);
+      await grind(tester);
+      expect(find.widgetWithText(Dialog, '設定'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await grind(tester);
+      await tester.tap(lock);
+      await grind(tester);
+      expect(state.phase, VaultPhase.locked);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('主清單項目可用 Tab 聚焦並以 Enter 開啟', (tester) async {
+    await bootUnlocked(tester);
+    final row = find.widgetWithText(SweepRow, '示範金鑰');
+    bool rowHasFocus() =>
+        FocusManager.instance.primaryFocus?.context
+            ?.findAncestorWidgetOfExactType<SweepRow>() ==
+        tester.widget<SweepRow>(row);
+
+    await tester.tap(find.byType(TextField).first);
+    await tester.pump();
+    for (var i = 0; i < 20 && !rowHasFocus(); i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+    }
+    expect(rowHasFocus(), isTrue);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await grind(tester);
+    expect(find.widgetWithText(DetailPanel, '示範金鑰'), findsOneWidget);
+  });
+
+  testWidgets('滑鼠打開新增選單後可用 Esc 關閉，分類中的新增直接開表單', (tester) async {
+    await bootUnlocked(tester);
+    final add = find.widgetWithText(FilledButton, '新增');
 
     // 預設在「全部」，這時按新增應該要跳出選單讓你挑類型。
-    await tester.tap(find.widgetWithText(FilledButton, '新增'));
+    await tester.tap(find.byType(TextField).first, kind: PointerDeviceKind.mouse);
+    await tester.tap(add, kind: PointerDeviceKind.mouse);
     await grind(tester);
     expect(find.byType(MenuItemButton), findsWidgets);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await grind(tester);
+    expect(find.byType(MenuItemButton), findsNothing);
+    expect(tester.widget<FilledButton>(add).focusNode?.hasPrimaryFocus, isTrue);
 
     // 切到「金鑰」之後，按新增就該直接開金鑰的表單。
     await tester.tap(find.text('金鑰').first);
     await grind(tester);
-    await tester.tap(find.widgetWithText(FilledButton, '新增'));
+    await tester.tap(add);
     await grind(tester);
 
     expect(find.text('新增金鑰'), findsOneWidget);

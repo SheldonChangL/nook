@@ -28,9 +28,14 @@ const _gutter = 48.0;
 const _brandTop = 56.0;
 const _formBottom = 52.0;
 
+enum _SetupError { weakPassword, mismatchedPasswords }
+
 class _LockScreenState extends State<LockScreen> {
   final _password = TextEditingController();
   final _confirm = TextEditingController();
+  final _passwordFocus = FocusNode();
+  final _confirmFocus = FocusNode();
+  _SetupError? _setupError;
   int _shake = 0;
   bool _revealed = false;
 
@@ -44,7 +49,12 @@ class _LockScreenState extends State<LockScreen> {
 
   Future<void> _pickJoinFolder() async {
     final error = await widget.state.pickJoinFolder();
-    if (mounted) setState(() => _joinPickError = error);
+    if (mounted) {
+      setState(() {
+        _joinPickError = error;
+        if (_joining) _setupError = null;
+      });
+    }
   }
 
   @override
@@ -61,7 +71,18 @@ class _LockScreenState extends State<LockScreen> {
   void dispose() {
     _password.dispose();
     _confirm.dispose();
+    _passwordFocus.dispose();
+    _confirmFocus.dispose();
     super.dispose();
+  }
+
+  void _clearResolvedSetupError(String _) {
+    final resolved = switch (_setupError) {
+      _SetupError.weakPassword => StrengthMeter.score(_password.text) >= 2,
+      _SetupError.mismatchedPasswords => _password.text == _confirm.text,
+      null => false,
+    };
+    if (resolved) setState(() => _setupError = null);
   }
 
   Future<void> _submit() async {
@@ -79,12 +100,21 @@ class _LockScreenState extends State<LockScreen> {
       return;
     }
     if (_isSetup) {
+      _SetupError? error;
       if (StrengthMeter.score(_password.text) < 2) {
-        setState(() => _shake++);
-        return;
+        error = _SetupError.weakPassword;
+      } else if (_password.text != _confirm.text) {
+        error = _SetupError.mismatchedPasswords;
       }
-      if (_password.text != _confirm.text) {
-        setState(() => _shake++);
+      if (error != null) {
+        setState(() {
+          _setupError = error;
+          _shake++;
+        });
+        final invalidField = error == _SetupError.weakPassword
+            ? _passwordFocus
+            : _confirmFocus;
+        invalidField.requestFocus();
         return;
       }
       final ok = await state.createVault(_password.text);
@@ -167,6 +197,7 @@ class _LockScreenState extends State<LockScreen> {
   Widget _form(NookPalette palette) {
     final state = widget.state;
     final error = state.unlockError;
+    final setupError = _isSetup && !_joining ? _setupError : null;
     return ShakeOnError(
       trigger: _shake,
       child: Column(
@@ -210,7 +241,15 @@ class _LockScreenState extends State<LockScreen> {
           SizedBox(height: _isSetup ? 18 : 24),
           _label('主密碼', palette),
           const SizedBox(height: 10),
-          _passwordField(controller: _password, hint: '主密碼', autofocus: true),
+          _passwordField(
+            controller: _password,
+            focusNode: _passwordFocus,
+            hint: '主密碼',
+            errorText: setupError == _SetupError.weakPassword
+                ? '主密碼太短，請再加長。'
+                : null,
+            autofocus: true,
+          ),
           if (_isSetup && !_joining) ...[
             const SizedBox(height: 10),
             AnimatedBuilder(
@@ -220,7 +259,14 @@ class _LockScreenState extends State<LockScreen> {
             const SizedBox(height: 14),
             _label('再打一次', palette),
             const SizedBox(height: 10),
-            _passwordField(controller: _confirm, hint: '再打一次'),
+            _passwordField(
+              controller: _confirm,
+              focusNode: _confirmFocus,
+              hint: '再打一次',
+              errorText: setupError == _SetupError.mismatchedPasswords
+                  ? '兩次輸入的主密碼不一致。'
+                  : null,
+            ),
           ],
           // 錯誤訊息放在按鈕上方那段固定間距裡，出現時整體不跳動。
           ConstrainedBox(
@@ -235,9 +281,11 @@ class _LockScreenState extends State<LockScreen> {
                       key: const ValueKey('unlock-error'),
                       maxLines: 3,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12,
-                        color: Color(0xFFFF6B6B),
+                        color: palette.dark
+                            ? const Color(0xFFFF6B6B)
+                            : const Color(0xFFB3261E),
                       ),
                     ),
                   ),
@@ -330,7 +378,9 @@ class _LockScreenState extends State<LockScreen> {
   /// mockup 的欄位：有外框的圓角方塊，左邊鎖頭、右邊眼睛。
   Widget _passwordField({
     required TextEditingController controller,
+    required FocusNode focusNode,
     required String hint,
+    String? errorText,
     bool autofocus = false,
   }) {
     final palette = NookPalette(widget.state.darkAppearance);
@@ -344,12 +394,16 @@ class _LockScreenState extends State<LockScreen> {
         );
     return TextField(
       controller: controller,
+      focusNode: focusNode,
       obscureText: !_revealed,
       autofocus: autofocus,
+      onChanged: _clearResolvedSetupError,
       onSubmitted: (_) => _submit(),
       style: TextStyle(fontSize: 15, letterSpacing: 2, color: palette.text),
       decoration: InputDecoration(
         hintText: hint,
+        errorText: errorText,
+        errorMaxLines: 2,
         hintStyle: TextStyle(
           fontSize: 14,
           letterSpacing: 0,
@@ -361,8 +415,10 @@ class _LockScreenState extends State<LockScreen> {
             ? palette.surfaceRaised
             : const Color(0xFFF7F9F8),
         isDense: false,
-        // 主題的 isDense 會把欄位壓成 23pt；mockup 是 50pt 高的方塊。
-        constraints: const BoxConstraints.tightFor(height: 50),
+        // 平時維持 50pt，驗證錯誤出現時讓欄位下方有空間顯示訊息。
+        constraints: errorText == null
+            ? const BoxConstraints.tightFor(height: 50)
+            : null,
         contentPadding: EdgeInsets.zero,
         prefixIcon: Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 12, 0),
